@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fee Module Prototype - Exam Portal</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: system-ui, sans-serif; }
+        canvas { touch-action: none; }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <div class="max-w-6xl mx-auto p-6">
+        <header class="bg-blue-900 text-white p-8 rounded-3xl mb-8 flex items-center justify-between">
+            <div>
+                <h1 class="text-4xl font-bold">Exam Automation Portal</h1>
+                <p class="text-blue-300 mt-1">Fee / No-Due Module - Working Prototype</p>
+            </div>
+            <div class="flex gap-3">
+                <button onclick="setRole('admin')" class="px-8 py-4 bg-white text-blue-900 rounded-2xl font-semibold hover:bg-gray-100">Admin (Upload Excel)</button>
+                <button onclick="setRole('faculty')" class="px-8 py-4 bg-white text-blue-900 rounded-2xl font-semibold hover:bg-gray-100">Faculty</button>
+                <button onclick="setRole('student')" class="px-8 py-4 bg-white text-blue-900 rounded-2xl font-semibold hover:bg-gray-100">Student View</button>
+                <button onclick="resetAllData()" class="px-8 py-4 bg-red-600 text-white rounded-2xl font-semibold">Reset Data</button>
+            </div>
+        </header>
+
+        <!-- Admin View -->
+        <div id="adminView">
+            <h2 class="text-3xl font-bold mb-6">Admin → Import from Fees Portal</h2>
+            <div class="bg-white p-10 rounded-3xl shadow">
+                <input type="file" id="fileInput" accept=".xlsx,.xls" class="block w-full text-lg">
+                <button onclick="handleUpload()" class="mt-6 px-10 py-5 bg-green-600 hover:bg-green-700 text-white text-xl font-bold rounded-2xl">
+                    Import Excel & Update Status
+                </button>
+                <p id="statusMsg" class="mt-6 text-lg font-medium"></p>
+
+                <div class="mt-12">
+                    <h3 class="text-2xl mb-4">Current Data (<span id="count">0</span> students)</h3>
+                    <div class="overflow-x-auto">
+                        <table id="adminTable" class="w-full text-left"></table>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Faculty View -->
+        <div id="facultyView" class="hidden">
+            <h2 class="text-3xl font-bold mb-6">Faculty Dashboard - Give Digital Signature</h2>
+            <input id="facultySearch" type="text" placeholder="Search roll number or name..." 
+                   onkeyup="renderFacultyTable()" class="w-full p-5 text-lg border-2 rounded-3xl mb-8">
+            <div class="overflow-x-auto">
+                <table id="facultyTable" class="w-full text-left"></table>
+            </div>
+        </div>
+
+        <!-- Student View -->
+        <div id="studentView" class="hidden">
+            <h2 class="text-3xl font-bold mb-6">Student - Check Your Fee Status</h2>
+            <div class="max-w-lg mx-auto bg-white p-12 rounded-3xl shadow">
+                <input id="studentRollInput" type="text" placeholder="Enter your Roll Number (e.g. 22UCS101)" 
+                       class="w-full p-6 text-2xl border-2 rounded-3xl">
+                <button onclick="checkStudent()" 
+                        class="mt-8 w-full py-6 bg-blue-700 hover:bg-blue-800 text-white text-2xl font-bold rounded-3xl">
+                    Show My Status
+                </button>
+                <div id="studentResult" class="mt-10"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Signature Modal -->
+    <div id="sigModal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+        <div class="bg-white rounded-3xl p-8 max-w-md w-full mx-4">
+            <h3 class="text-2xl font-bold mb-6">Digital Signature for <span id="modalRollText" class="text-blue-700"></span></h3>
+            <canvas id="sigCanvas" width="480" height="220" class="border-4 border-gray-300 rounded-2xl bg-white cursor-crosshair"></canvas>
+            <div class="flex gap-4 mt-8">
+                <button onclick="clearSig()" class="flex-1 py-4 border-2 border-gray-400 rounded-2xl text-lg">Clear</button>
+                <button onclick="saveSig()" class="flex-1 py-4 bg-green-600 text-white rounded-2xl text-lg font-bold">Save Signature & Approve</button>
+            </div>
+            <button onclick="closeSigModal()" class="mt-6 text-gray-500 w-full">Cancel</button>
+        </div>
+    </div>
+
+    <script>
+        let feeData = [];
+        let currentRollForSig = null;
+        let canvas, ctx, isDrawing = false;
+
+        function loadData() {
+            const saved = localStorage.getItem("feePrototypeData");
+            if (saved) {
+                feeData = JSON.parse(saved);
+            } else {
+                feeData = [
+                    {roll: "22UCS101", name: "Akshayaa R", fees_cleared: true, approved: false, approved_by: null, approved_at: null, sig: null},
+                    {roll: "22UCS102", name: "Rahul Sharma", fees_cleared: true, approved: true, approved_by: "Dr. Priya Nair", approved_at: "21 Feb 2026, 11:45 AM", sig: null},
+                    {roll: "22UCS103", name: "Sneha Kumar", fees_cleared: false, approved: false, approved_by: null, approved_at: null, sig: null}
+                ];
+                saveData();
+            }
+            renderAll();
+        }
+
+        function saveData() {
+            localStorage.setItem("feePrototypeData", JSON.stringify(feeData));
+        }
+
+        function renderAll() {
+            document.getElementById("count").textContent = feeData.length;
+            renderAdminTable();
+            renderFacultyTable();
+        }
+
+        function setRole(role) {
+            document.querySelectorAll("#adminView, #facultyView, #studentView").forEach(d => d.classList.add("hidden"));
+            document.getElementById(role + "View").classList.remove("hidden");
+            if (role === "faculty") renderFacultyTable();
+        }
+
+        function renderAdminTable() {
+            let html = `<thead class="bg-gray-100"><tr>
+                <th class="p-5 text-left">Roll No</th>
+                <th class="p-5 text-left">Name</th>
+                <th class="p-5 text-left">Fees Cleared</th>
+                <th class="p-5 text-left">No Due Status</th>
+            </tr></thead><tbody>`;
+            feeData.forEach(s => {
+                html += `<tr class="border-t hover:bg-gray-50">
+                    <td class="p-5 font-mono">${s.roll}</td>
+                    <td class="p-5">${s.name}</td>
+                    <td class="p-5">${s.fees_cleared ? '✅ Yes' : '❌ No'}</td>
+                    <td class="p-5">${s.approved ? `✅ Approved by ${s.approved_by}` : (s.fees_cleared ? '⏳ Pending Faculty' : 'Not Eligible')}</td>
+                </tr>`;
+            });
+            html += `</tbody>`;
+            document.getElementById("adminTable").innerHTML = html;
+        }
+
+        function renderFacultyTable() {
+            const search = document.getElementById("facultySearch").value.toLowerCase();
+            let filtered = feeData.filter(s => 
+                s.roll.toLowerCase().includes(search) || s.name.toLowerCase().includes(search)
+            );
+
+            let html = `<thead class="bg-gray-100"><tr>
+                <th class="p-5 text-left">Roll</th>
+                <th class="p-5 text-left">Name</th>
+                <th class="p-5 text-left">Fees</th>
+                <th class="p-5 text-left">No Due</th>
+                <th class="p-5 text-center">Action</th>
+            </tr></thead><tbody>`;
+
+            filtered.forEach(s => {
+                let action = '';
+                if (!s.fees_cleared) action = `<span class="text-red-600">Fees Not Cleared</span>`;
+                else if (s.approved) action = `✅ Approved`;
+                else action = `<button onclick="openSigModal('${s.roll}')" class="bg-green-600 text-white px-8 py-3 rounded-2xl text-sm font-bold">Sign No Due</button>`;
+
+                html += `<tr class="border-t">
+                    <td class="p-5 font-mono">${s.roll}</td>
+                    <td class="p-5">${s.name}</td>
+                    <td class="p-5">${s.fees_cleared ? '✅ Yes' : '❌ No'}</td>
+                    <td class="p-5">${s.approved ? `by ${s.approved_by}<br><small>${s.approved_at}</small>` : 'Pending'}</td>
+                    <td class="p-5 text-center">${action}</td>
+                </tr>`;
+            });
+            html += `</tbody>`;
+            document.getElementById("facultyTable").innerHTML = html;
+        }
+
+        function handleUpload() {
+            const file = document.getElementById("fileInput").files[0];
+            if (!file) return alert("Please select Excel file from Fees portal");
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const data = new Uint8Array(e.target.result);
+                const wb = XLSX.read(data, {type: "array"});
+                const ws = wb.Sheets[wb.SheetNames[0]];
+                const rows = XLSX.utils.sheet_to_json(ws);
+
+                let imported = 0;
+                rows.forEach(row => {
+                    let roll = (row["Roll Number"] || row["Roll"] || row["rollno"] || "").toString().trim();
+                    if (!roll) return;
+
+                    let name = (row["Name"] || row["Student Name"] || "Unknown").toString();
+                    let clearedText = (row["Fees Cleared"] || row["Status"] || row["No Due"] || "").toString().toLowerCase();
+                    let fees_cleared = clearedText.includes("yes") || clearedText.includes("cleared");
+
+                    let existing = feeData.find(s => s.roll === roll);
+                    if (existing) {
+                        existing.name = name;
+                        existing.fees_cleared = fees_cleared;
+                    } else {
+                        feeData.push({
+                            roll, name, fees_cleared,
+                            approved: false, approved_by: null, approved_at: null, sig: null
+                        });
+                    }
+                    imported++;
+                });
+
+                saveData();
+                document.getElementById("statusMsg").innerHTML = `✅ Imported ${imported} students successfully!`;
+                renderAll();
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function openSigModal(roll) {
+            currentRollForSig = roll;
+            document.getElementById("modalRollText").textContent = roll;
+            document.getElementById("sigModal").classList.remove("hidden");
+
+            if (!canvas) {
+                canvas = document.getElementById("sigCanvas");
+                ctx = canvas.getContext("2d");
+                ctx.lineWidth = 4;
+                ctx.strokeStyle = "#1e40af";
+
+                // Mouse
+                canvas.addEventListener("mousedown", (e) => { isDrawing = true; draw(e); });
+                canvas.addEventListener("mousemove", draw);
+                canvas.addEventListener("mouseup", () => isDrawing = false);
+                canvas.addEventListener("mouseout", () => isDrawing = false);
+
+                // Touch support
+                canvas.addEventListener("touchstart", (e) => { isDrawing = true; drawTouch(e); });
+                canvas.addEventListener("touchmove", drawTouch);
+                canvas.addEventListener("touchend", () => isDrawing = false);
+            }
+            clearSig();
+        }
+
+        function draw(e) {
+            if (!isDrawing) return;
+            const rect = canvas.getBoundingClientRect();
+            const x = e.clientX - rect.left;
+            const y = e.clientY - rect.top;
+            ctx.lineTo(x, y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+        }
+
+        function drawTouch(e) {
+            if (!isDrawing) return;
+            e.preventDefault();
+            const rect = canvas.getBoundingClientRect();
+            const x = e.touches[0].clientX - rect.left;
+            const y = e.touches[0].clientY - rect.top;
+            ctx.lineTo(x, y);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+        }
+
+        function clearSig() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        }
+
+        function saveSig() {
+            const sigData = canvas.toDataURL("image/png");
+            const student = feeData.find(s => s.roll === currentRollForSig);
+            if (student) {
+                student.approved = true;
+                student.approved_by = prompt("Enter your name (Faculty):", "Dr. Priya Nair") || "Faculty";
+                student.approved_at = new Date().toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'});
+                student.sig = sigData;
+                saveData();
+                closeSigModal();
+                renderAll();
+                alert(`✅ No Due digitally signed for ${currentRollForSig}`);
+            }
+        }
+
+        function closeSigModal() {
+            document.getElementById("sigModal").classList.add("hidden");
+        }
+
+        function checkStudent() {
+            const roll = document.getElementById("studentRollInput").value.trim().toUpperCase();
+            if (!roll) return alert("Enter roll number");
+
+            const s = feeData.find(st => st.roll.toUpperCase() === roll);
+            const res = document.getElementById("studentResult");
+
+            if (!s) {
+                res.innerHTML = `<div class="bg-red-100 text-red-800 p-8 rounded-3xl text-center text-xl">Student not found</div>`;
+                return;
+            }
+
+            let html = `
+                <div class="border-4 ${s.fees_cleared ? 'border-green-500' : 'border-red-500'} rounded-3xl p-10">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <p class="text-gray-500">Roll Number</p>
+                            <p class="text-4xl font-bold">${s.roll}</p>
+                        </div>
+                        <div class="text-right">
+                            <p class="text-gray-500">Name</p>
+                            <p class="text-2xl">${s.name}</p>
+                        </div>
+                    </div>
+                    <div class="mt-10">
+                        <p class="text-lg">Fees Cleared</p>
+                        <p class="text-5xl mt-2 ${s.fees_cleared ? 'text-green-600' : 'text-red-600'}">
+                            ${s.fees_cleared ? '✅ YES' : '❌ NO'}
+                        </p>
+                    </div>
+                    <div class="mt-8">
+                        <p class="text-lg">No Due Certificate</p>
+                        ${s.fees_cleared && s.approved ? 
+                            `<p class="text-green-600 text-3xl mt-3">✅ APPROVED</p>
+                             <p class="mt-2">By ${s.approved_by}<br><small>${s.approved_at}</small></p>
+                             ${s.sig ? `<img src="${s.sig}" class="mt-6 border border-gray-300 rounded-2xl max-w-[280px]">` : ''}` 
+                        : s.fees_cleared ? 
+                            `<p class="text-amber-600 text-3xl mt-3">⏳ Awaiting Faculty Signature</p>` 
+                        : `<p class="text-red-600 text-3xl mt-3">Not Eligible</p>`}
+                    </div>
+                </div>`;
+            res.innerHTML = html;
+        }
+
+        function resetAllData() {
+            if (confirm("Delete all data and start fresh?")) {
+                localStorage.removeItem("feePrototypeData");
+                location.reload();
+            }
+        }
+
+        // Start the prototype
+        window.onload = loadData;
+    </script>
+</body>
+</html>
